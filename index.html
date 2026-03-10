@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>O melhor da historia?</title>
+    <script src="https://cdn.jsdelivr.net/npm/phaser@3.55.2/dist/phaser.min.js"></script>
+</head>
+<body>
+<script>
+
+    //cria uma array com o tamanho da tela (largura e altura)
+    const tamanhoTela = [960, 540];
+
+// cria classe da cena do jogo
+    class CenaJogo extends Phaser.Scene {
+
+        constructor() {
+            super({ key: 'CenaJogo' });
+        }
+
+        // carrega e nomeia as imagens
+        preload() {  // por estar dentro de uma classe não precisa colocar function  
+            this.load.image('campo', 'assets/campo.png');  // carrega a imagem do campo e a nomeia como 'campo'
+            this.load.image('gol', 'assets/golFutebol.png'); // carrega a imagem do gol e a nomeia como 'gol'
+            this.load.image('bolaDeOuro', 'assets/bolaDeOuro.png'); // carrega a imagem da bola de ouro e a nomeia como 'bolaDeOuro'
+            this.load.audio('ankaraMessi', 'assets/ankaraMessi.mp3'); // carrega a música de fundo e a nomeia como 'ankaraMessi'
+            this.load.image('serieB', 'assets/fantasma.png'); // carrega a imagem do fantasma e a nomeia como 'serieB'
+            this.load.spritesheet('jogador', 'assets/SpriteJogador.png', {
+                frameWidth:  96,
+                frameHeight: 144 // carrega a spritesheet do jogador e a nomeia como 'jogador', definindo o tamanho de cada frame da animação   
+            });
+        }
+
+        create() {
+            // criação das variáveis de tamanho da tela
+            
+            const larguraTela = this.scale.width;
+            const alturaTela  = this.scale.height;
+
+            // reinicia a pontuação e o estado de game over ao entrar na cena
+            this.pontuacao = 0;
+            this.gameOver  = false;
+
+            //adiciona imagem no fundo e centraliza ela
+            this.add.image(larguraTela/2, alturaTela/2, 'campo').setDisplaySize(larguraTela, alturaTela);
+
+            // define as bordas do campo para limitar a jogabilidade (feito com auxilio de IA para calcular as proporções)
+            const campoX  = larguraTela * 0.08;
+            const campoX2 = larguraTela * 0.92;
+            const campoY  = alturaTela * 0.06;
+            const campoY2 = alturaTela * 0.94;
+            const campoW  = campoX2 - campoX;
+            const campoH  = campoY2 - campoY;
+
+            // aplica as bordas do campo no mundo físico
+            this.physics.world.setBounds(campoX, campoY, campoW, campoH);
+
+            // adiciona o chão invisível na base do campo
+            const chao = this.physics.add.staticImage(larguraTela/2, campoY2 - 8, null); // optei por usar const visto que não muda de valor 
+            chao.setDisplaySize(campoW, 16);
+            chao.setVisible(false);
+            chao.refreshBody();
+
+            // adiciona as plataformas (gols) e configura o tamanho (feito com auxilio de IA para calcular as proporções)
+            var plataformaDireita  = this.physics.add.staticImage(larguraTela*0.72, alturaTela*0.68, 'gol');
+            var plataformaEsquerda = this.physics.add.staticImage(larguraTela*0.20, alturaTela*0.50, 'gol');
+            var plataformaTopo     = this.physics.add.staticImage(larguraTela*0.50, alturaTela*0.33, 'gol');
+
+            plataformaDireita .setDisplaySize(200, 55).refreshBody();
+            plataformaEsquerda.setDisplaySize(200, 55).refreshBody();
+            plataformaTopo    .setDisplaySize(200, 55).refreshBody();
+
+            // junção das plataformas em uma array para organizar o código  
+            var todasPlataformas = [plataformaDireita, plataformaEsquerda, plataformaTopo];
+
+            //cria e configura o jogador  
+            this.jogador = this.physics.add.sprite(larguraTela*0.10, alturaTela*0.80, 'jogador', 4); // adiciona física ao jogador, definindo o frame 4 como o inicial 
+            this.jogador.setBounce(0.15); // da um pequeno quique no jogador quando ele cai no chao 
+            this.jogador.setCollideWorldBounds(true); // impede o jogador de sair da tela 
+            this.jogador.setScale(0.4); // define a tamanho do jogador  
+
+            // cria as animações do jogador para cada direção 
+            this.anims.create({
+                key: 'esquerda',
+                frames: [0,1,2,3].map(f => ({ key:'jogador', frame:f })), // linha feita com auxilio de IA  
+                frameRate: 10,
+                repeat: -1
+            });
+            this.anims.create({
+                key: 'parado',
+                frames: [{ key:'jogador', frame:4 }], // define o frame 4 como a animação de parado
+                frameRate: 20
+            });
+            this.anims.create({
+                key: 'direita',
+                frames: [5,6,7,8].map(f => ({ key:'jogador', frame:f })), // define os frames 5-8 como animação de andar para a direita, seguindo a lógica de andar para a esquerda 
+                frameRate: 10,
+                repeat: -1
+            });
+
+            this.jogador.anims.play('parado');
+
+            // captura as teclas do teclado
+            this.teclado = this.input.keyboard.createCursorKeys();
+
+            // adiciona as bolas de ouro e configurando sua física
+            this.bolasDeOuro = this.physics.add.group({
+                key: 'bolaDeOuro',
+                repeat: 11,
+                setXY: { x: 40, y: 0, stepX: larguraTela/13 } // divide a largura da tela por 13, fazendo cada bola cair a 40 pixels da outra
+            });
+
+            // define o bounce de cada bola com um valor aleatório entre 0.4 e 0.8   
+            this.bolasDeOuro.children.iterate(bola => {
+                bola.setCollideWorldBounds(true);
+                bola.setScale(0.07); // define o tamanho da bola de ouro 
+                bola.setBounceY(Phaser.Math.FloatBetween(0.4, 0.8));
+            });
+
+            // cria um grupo vazio para os fantasmas  
+            this.fantasmas = this.physics.add.group();
+
+            //adiciona o placar e configura seu tamanho
+            this.placar = this.add.text(20, 20, 'Bolas de Ouro: 0', {
+                fontSize: '28px',
+                fill: '#fff',
+                stroke: '#000',
+                strokeThickness: 5 
+            }).setDepth(10);  //garantia que aparece em cima de todas camadas 
+
+            // cria as colisões do jogador e das bolas com o chão e as plataformas
+            this.physics.add.collider(this.jogador, chao);
+            this.physics.add.collider(this.bolasDeOuro, chao);
+            this.physics.add.collider(this.jogador, todasPlataformas);
+            this.physics.add.collider(this.bolasDeOuro, todasPlataformas);
+            this.physics.add.collider(this.fantasmas, todasPlataformas);
+
+            // jogador pegando bola de ouro
+            this.physics.add.overlap(this.jogador, this.bolasDeOuro, this.coletarBola, null, this);
+
+            // cria a colisão do jogador com o fantasma e vai para o game over caso aconteça
+            this.physics.add.collider(this.jogador, this.fantasmas, this.atingidoFantasma, null, this);
+
+            // adiciona a música no jogo 
+            this.musica = this.sound.add('ankaraMessi', {
+    loop: true,  // faz a música repetir
+    volume: 0.5  
+});
+this.musica.play();
+        }
+
+        update() {
+            if (this.gameOver || !this.jogador) 
+            return; // para caso alguma das duas condições seja verdadeira, não executando o restante do código  
+
+            // movimento para esquerda [<-]
+            if (this.teclado.left.isDown) {
+                this.jogador.setVelocityX(-130);
+                this.jogador.anims.play('esquerda', true);
+
+            // movimento para direita [->]
+            } else if (this.teclado.right.isDown) {
+                this.jogador.setVelocityX(130);
+                this.jogador.anims.play('direita', true);
+
+            // sem movimento horizontal [x = 0]
+            } else {
+                this.jogador.setVelocityX(0);
+                this.jogador.anims.play('parado');
+            }
+
+            // movimento para cima [^]
+            if (this.teclado.up.isDown && this.jogador.body.touching.down) {  // garante que o jogador so pula se estiver tocando o chão  
+                this.jogador.setVelocityY(-500);
+            }
+        }
+
+        // jogador pega bola de ouro
+        coletarBola(jogador, bola) {
+
+            // deixa a bola invisível após o jogador pegá-la
+            bola.disableBody(true, true);
+
+            // soma mais um ponto na bola de ouro
+            this.pontuacao += 1;
+
+            //atualiza o texto do placar
+            this.placar.setText('Bolas de ouro: ' + this.pontuacao);
+
+            // quando todas as bolas forem coletadas, reaparecem mais 12 e um fantasma surge
+            if (this.bolasDeOuro.countActive(true) === 0) {
+
+                // passo por cada bola reativando ela na posição inicial
+                this.bolasDeOuro.children.iterate(b => b.enableBody(true, b.x, 0, true, true));  // reativa todas bolas de ouro quando forem coletadas (linha feita com auxilio de IA)
+
+                // sorteia uma posição aleatória no eixo X para o novo fantasma aparecer
+                var posX = (jogador.x < this.scale.width/2)
+                    ? Phaser.Math.Between(this.scale.width*0.5, this.scale.width*0.95)
+                    : Phaser.Math.Between(this.scale.width*0.05, this.scale.width*0.5); //? e : usados como if/else (usei para treinar o que o professor Cristiano ensinou)
+
+                // cria o fantasma e configura sua física
+                var fantasma = this.fantasmas.create(posX, 16, 'serieB');
+                fantasma.setScale(0.10);
+                fantasma.setBounce(1);
+                fantasma.setCollideWorldBounds(true);
+                fantasma.setVelocity(Phaser.Math.Between(-250, 250), 20);
+                fantasma.allowGravity = false;  //gravidade desativada para apenas flutuar 
+            }
+        }
+
+        // cria a colisão do jogador com o fantasma e vai para o game over caso aconteça
+        atingidoFantasma(jogador, fantasma) {
+            this.musica.stop(); 
+            this.gameOver = true;
+            this.physics.pause();
+            jogador.setTint(0xff0000);
+            jogador.anims.play('parado');
+
+    this.scene.start('CenaGameOver', { pontuacao: this.pontuacao }); // entra a tela de game over  
+        }
+    }
+
+// cria a class de game over 
+    class CenaGameOver extends Phaser.Scene {
+
+        constructor() {
+            super({ key: 'CenaGameOver' });
+        }
+
+        create() {
+            const larguraTela = this.scale.width;
+            const alturaTela  = this.scale.height; 
+
+            //adiciona o fundo preto na tela de game over
+            this.add.rectangle(larguraTela/2, alturaTela/2, larguraTela, alturaTela, 0x000000);
+
+            // adiciona o texto de game over na tela (tamanho de fonte, cor do textom contorto e espessura definidos com auxilio de IA) 
+            this.add.text(larguraTela/2, alturaTela/2 - 120, 'REBAIXADO!', {
+                fontSize: '80px',
+                fill: '#ff2222',
+                stroke: '#000',
+                strokeThickness: 8
+            }).setOrigin(0.5); 
+
+            // adiciona o botão de jogar novamente e deixa ele clicável ((tamanho de fonte, cor do textom contorto e espessura definidos com auxilio de IA) 
+            const botao = this.add.text(larguraTela/2, alturaTela/2 + 120, ' JOGAR NOVAMENTE', { // optei por usar const visto que não muda de valor
+                fontSize: '32px',
+                fill: '#00ff88',
+                stroke: '#000',
+                strokeThickness: 4,
+                backgroundColor: '#004422',
+            }).setOrigin(0.5).setInteractive();
+
+            // reinici o jogo ao clicar no botão   
+            botao.on('pointerdown',  () => this.scene.start('CenaJogo'));
+        }
+    }
+
+    // cria o objeto de configuração do jogo no phaser com as duas cenas
+    const config = {
+        type: Phaser.AUTO,
+        width:  tamanhoTela[0],
+        height: tamanhoTela[1],
+
+        // configura o scale manager para esticar o jogo na tela toda automaticamente
+        scale: {
+            mode: Phaser.Scale.FIT, // faz o jogo se preencher na tela  
+            autoCenter: Phaser.Scale.CENTER_BOTH, // centraliza na vertical e horizontal
+            width:  tamanhoTela[0],
+            height: tamanhoTela[1]
+        },
+        physics: {
+            default: 'arcade',
+            arcade: { gravity: { y: 400 }, debug: false }
+        },
+        // lista com as duas cenas  
+        scene: [CenaJogo, CenaGameOver]
+    };
+
+    //cria o jogo com o phaser
+    const game = new Phaser.Game(config);
+
+</script>
+</body>
+</html>
